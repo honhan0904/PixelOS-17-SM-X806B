@@ -1,0 +1,135 @@
+diff --git a/Android.bp b/Android.bp
+index 869896a..c95ae2c 100644
+--- a/Android.bp
++++ b/Android.bp
+@@ -1,6 +1,7 @@
+ soong_namespace {
+     imports: [
+         "hardware/google/pixel",
++        "hardware/google/pixel/usb",
+         "hardware/google/interfaces",
+     ],
+ }
+diff --git a/aidl/touch/TouchscreenGesture.cpp b/aidl/touch/TouchscreenGesture.cpp
+index 1116bda..a3ced63 100644
+--- a/aidl/touch/TouchscreenGesture.cpp
++++ b/aidl/touch/TouchscreenGesture.cpp
+@@ -25,8 +25,6 @@ const std::map<int32_t, TouchscreenGesture::GestureInfo> TouchscreenGesture::kGe
+ const std::pair<int32_t, TouchscreenGesture::GestureInfo> TouchscreenGesture::kSingleTapEntry = {
+         5, {0x1c7, "Single Tap"}};
+ 
+-int32_t count = 0;
+-
+ bool TouchscreenGesture::isSupported() {
+     std::ifstream file(TSP_CMD_LIST_NODE);
+     if (file.is_open()) {
+@@ -48,12 +46,12 @@ ndk::ScopedAStatus TouchscreenGesture::getSupportedGestures(std::vector<Gesture>
+ 
+     if (mHasEpenGestureNode) {
+         for (const auto& entry : kGestureInfoMap) {
+-            gestures.push_back({count, entry.second.name, entry.second.keycode});
+-            count++;
++            gestures.push_back({entry.first, entry.second.name, entry.second.keycode});
+         }
+     }
+     if (mIsTspCmdSupported) {
+-        gestures.push_back({count, kSingleTapEntry.second.name, kSingleTapEntry.second.keycode});
++        gestures.push_back({kSingleTapEntry.first, kSingleTapEntry.second.name,
++                            kSingleTapEntry.second.keycode});
+     }
+ 
+     *_aidl_return = gestures;
+@@ -61,15 +59,23 @@ ndk::ScopedAStatus TouchscreenGesture::getSupportedGestures(std::vector<Gesture>
+ }
+ 
+ ndk::ScopedAStatus TouchscreenGesture::setGestureEnabled(const Gesture& gesture, bool enabled) {
+-    if (mIsTspCmdSupported && (gesture.id == count)) {
+-        std::fstream file(TSP_CMD_NODE);
++    if (mIsTspCmdSupported && gesture.id == kSingleTapEntry.first) {
++        std::ofstream file(TSP_CMD_NODE);
+         file << "singletap_enable," << (enabled ? "1" : "0");
++        if (!file.good()) {
++            return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_STATE);
++        }
+     } else {
++#ifdef EPEN_GESTURE_NODE
++        if (!mHasEpenGestureNode || kGestureInfoMap.find(gesture.id) == kGestureInfoMap.end()) {
++            return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
++        }
+         std::fstream file(EPEN_GESTURE_NODE);
+-        int gestureMode;
+-        int mask = 1 << gesture.id;
+-
+-        file >> gestureMode;
++        int gestureMode = 0;
++        const int mask = 1 << gesture.id;
++        if (!(file >> gestureMode)) {
++            return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_STATE);
++        }
+ 
+         if (enabled)
+             gestureMode |= mask;
+@@ -77,6 +83,12 @@ ndk::ScopedAStatus TouchscreenGesture::setGestureEnabled(const Gesture& gesture,
+             gestureMode &= ~mask;
+ 
+         file << gestureMode;
++        if (!file.good()) {
++            return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_STATE);
++        }
++#else
++        return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
++#endif
+     }
+ 
+     return ndk::ScopedAStatus::ok();
+diff --git a/aidl/touch/TouchscreenGesture.h b/aidl/touch/TouchscreenGesture.h
+index 1ee9dfd..06340d4 100644
+--- a/aidl/touch/TouchscreenGesture.h
++++ b/aidl/touch/TouchscreenGesture.h
+@@ -30,7 +30,11 @@ class TouchscreenGesture : public BnTouchscreenGesture {
+     static const std::map<int32_t, GestureInfo> kGestureInfoMap;  // id -> info
+     static const std::pair<int32_t, GestureInfo> kSingleTapEntry;
+ 
++#ifdef EPEN_GESTURE_NODE
+     bool mHasEpenGestureNode = std::ifstream(EPEN_GESTURE_NODE).good();
++#else
++    bool mHasEpenGestureNode = false;
++#endif
+     bool mIsTspCmdSupported = false;
+ };
+ 
+diff --git a/aidl/vibrator/Android.bp b/aidl/vibrator/Android.bp
+index 9301f9d..1ad4225 100644
+--- a/aidl/vibrator/Android.bp
++++ b/aidl/vibrator/Android.bp
+@@ -9,7 +9,7 @@ cc_binary {
+     init_rc: ["android.hardware.vibrator-service.samsung.rc"],
+     vintf_fragments: ["android.hardware.vibrator-service.samsung.xml"],
+     cppflags: select(soong_config_variable("samsungVibratorVars", "duration_amplitude"), {
+-        true: ["-DVIBRATOR_SUPPORTS_DURATION_AMPLITUDE_CONTROL"],
++        "true": ["-DVIBRATOR_SUPPORTS_DURATION_AMPLITUDE_CONTROL"],
+         default: [],
+     }),
+     srcs: [
+diff --git a/ril/sehradiomanager/sehradiomanager.cpp b/ril/sehradiomanager/sehradiomanager.cpp
+index d2318bb..14eaece 100644
+--- a/ril/sehradiomanager/sehradiomanager.cpp
++++ b/ril/sehradiomanager/sehradiomanager.cpp
+@@ -109,7 +109,16 @@ int main() {
+             auto config = LoadConfiguration<SehVendorConfiguration>(content);
+             auto samsungIndication = sp<SehRadioIndication>::make();
+             auto samsungResponse = sp<SehRadioResponse>::make();
+-            auto svc = ISehRadio::getService(slotName);
++            sp<ISehRadio> svc;
++            for (int attempt = 0; attempt < 30; attempt++) {
++                svc = ISehRadio::getService(slotName);
++                if (svc != nullptr) break;
++                std::this_thread::sleep_for(500ms);
++            }
++            if (svc == nullptr) {
++                LOG(ERROR) << "ISehRadio::getService(" << slotName << ") returned null";
++                continue;
++            }
+             svc->setResponseFunction(samsungResponse, samsungIndication);
+             svc->setVendorSpecificConfiguration(0x3232, hidl_vec(config));
+             svc->linkToDeath(gHidlHalDeathRecipient, 0);

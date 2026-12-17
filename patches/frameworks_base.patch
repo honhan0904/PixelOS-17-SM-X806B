@@ -1,0 +1,1204 @@
+diff --git a/core/java/android/app/admin/DevicePolicyManager.java b/core/java/android/app/admin/DevicePolicyManager.java
+index 70829d138412..2df178f71947 100644
+--- a/core/java/android/app/admin/DevicePolicyManager.java
++++ b/core/java/android/app/admin/DevicePolicyManager.java
+@@ -19434,4 +19434,25 @@ public class DevicePolicyManager {
+             throw e.rethrowFromSystemServer();
+         }
+     }
++
++    /**
++     * Lineage: check if secure keyguard is required
++     * @hide
++     */
++    public boolean requireSecureKeyguard() {
++        return requireSecureKeyguard(UserHandle.myUserId());
++    }
++
++    /** @hide */
++    public boolean requireSecureKeyguard(int userHandle) {
++        if (mService != null) {
++            try {
++                return mService.requireSecureKeyguard(userHandle);
++            } catch (RemoteException e) {
++                Log.w(TAG, "Failed to get secure keyguard requirement");
++            }
++        }
++        return true;
++    }
++
+ }
+diff --git a/core/java/android/app/admin/IDevicePolicyManager.aidl b/core/java/android/app/admin/IDevicePolicyManager.aidl
+index ec632c4792ba..40f2f9fa0371 100644
+--- a/core/java/android/app/admin/IDevicePolicyManager.aidl
++++ b/core/java/android/app/admin/IDevicePolicyManager.aidl
+@@ -678,4 +678,7 @@ interface IDevicePolicyManager {
+ 
+     KeymasterCertificateChain generateKeyPairWithScope(in String callerPackage, in String algorithm, in ParcelableKeyGenParameterSpec keySpec,
+             in int idAttestationFlags, int scope);
++
++    boolean requireSecureKeyguard(int userHandle);
++
+ }
+diff --git a/core/java/android/security/pif/PlayIntegritySpoofService.java b/core/java/android/security/pif/PlayIntegritySpoofService.java
+index 4e3a5842a71c..7d5d39bb1f9c 100644
+--- a/core/java/android/security/pif/PlayIntegritySpoofService.java
++++ b/core/java/android/security/pif/PlayIntegritySpoofService.java
+@@ -143,6 +143,9 @@ public final class PlayIntegritySpoofService {
+     }
+ 
+     public synchronized void loadConfig() {
++        mBuildFields.clear();
++        mConfigLoaded = false;
++        if (true) return;
+         mLastLoadAttempt = SystemClock.uptimeMillis();
+         mBuildFields.clear();
+         mConfigLoaded = false;
+@@ -369,7 +372,7 @@ public final class PlayIntegritySpoofService {
+     }
+ 
+     public static boolean isTargetProcess(String processName) {
+-        return DROIDGUARD_PACKAGE.equals(processName) || VENDING_PACKAGE.equals(processName);
++        return false;
+     }
+ 
+     public boolean shouldSpoof(String processName) {
+@@ -757,8 +760,7 @@ public final class PlayIntegritySpoofService {
+     }
+ 
+     public boolean isSpoofSignatureEnabled() {
+-        ensureLoaded();
+-        return mSpoofSignature && mConfigLoaded;
++        return false;
+     }
+ 
+     public boolean isSpoofProviderEnabled() {
+@@ -784,6 +786,7 @@ public final class PlayIntegritySpoofService {
+      * DroidGuard is on the calling stack.
+      */
+     public static boolean shouldBlockCertificateChain() {
++        if (true) return false;
+         if (!sBlockCertificateChain) return false;
+         for (StackTraceElement e : Thread.currentThread().getStackTrace()) {
+             if (e.getClassName().toLowerCase(java.util.Locale.ROOT).contains("droidguard")) {
+diff --git a/core/java/android/security/trickystore/TrickyStoreService.java b/core/java/android/security/trickystore/TrickyStoreService.java
+index b4ae1468db9d..b07eb1340e91 100644
+--- a/core/java/android/security/trickystore/TrickyStoreService.java
++++ b/core/java/android/security/trickystore/TrickyStoreService.java
+@@ -190,6 +190,7 @@ public class TrickyStoreService {
+     }
+ 
+     public void initialize() {
++        if (true) return;
+         refreshTargets();
+         refreshKeyBox();
+         refreshPatchLevel();
+diff --git a/core/java/android/view/SurfaceControl.java b/core/java/android/view/SurfaceControl.java
+index c94e69988675..e0e0e338d025 100644
+--- a/core/java/android/view/SurfaceControl.java
++++ b/core/java/android/view/SurfaceControl.java
+@@ -4211,6 +4211,15 @@ public final class SurfaceControl implements Parcelable {
+                 SurfaceControlRegistry.getProcessInstance().checkCallStackDebugging(
+                         "setBackgroundBlurRadius", this, sc, "radius=" + radius);
+             }
++            // Stronger background blur on gts8p for the shade and launcher only.
++            if (radius > 0 && radius < 120 && "gts8p".equals(android.os.Build.DEVICE)) {
++                final String name = sc.getName();
++                if (name != null && (name.contains("NotificationShade")
++                        || name.contains("NexusLauncherActivity")
++                        || name.contains("com.google.android.apps.nexuslauncher"))) {
++                    radius = Math.min(120, radius * 3 / 2);
++                }
++            }
+             nativeSetBackgroundBlurRadius(mNativeObject, sc.mNativeObject, radius);
+             return this;
+         }
+diff --git a/core/java/com/android/internal/pm/pkg/parsing/ParsingPackageUtils.java b/core/java/com/android/internal/pm/pkg/parsing/ParsingPackageUtils.java
+index 4e27a18435eb..be6a7d53060e 100644
+--- a/core/java/com/android/internal/pm/pkg/parsing/ParsingPackageUtils.java
++++ b/core/java/com/android/internal/pm/pkg/parsing/ParsingPackageUtils.java
+@@ -3246,6 +3246,12 @@ public class ParsingPackageUtils {
+             String orig = sa.getNonConfigurationString(
+                     R.styleable.AndroidManifestOriginalPackage_name,
+                     0);
++            // Keep Gboard's canonical identity on upgrades from the gts8p AOSP IME.
++            if ("com.android.inputmethod.latin".equals(orig)
++                    && "com.google.android.inputmethod.latin".equals(pkg.getPackageName())
++                    && "gts8p".equals(SystemProperties.get("ro.product.system.device"))) {
++                return input.success(pkg);
++            }
+             if (!pkg.getPackageName().equals(orig)) {
+                 pkg.addOriginalPackage(orig);
+             }
+diff --git a/core/java/com/android/internal/widget/LockPatternUtils.java b/core/java/com/android/internal/widget/LockPatternUtils.java
+index 153e7b3dff09..924ccc80714c 100644
+--- a/core/java/com/android/internal/widget/LockPatternUtils.java
++++ b/core/java/com/android/internal/widget/LockPatternUtils.java
+@@ -1238,7 +1238,8 @@ public class LockPatternUtils {
+         return lockoutEndTime;
+     }
+ 
+-    private boolean getBoolean(String secureSettingKey, boolean defaultValue, int userId) {
++    /** @hide */
++    protected boolean getBoolean(String secureSettingKey, boolean defaultValue, int userId) {
+         try {
+             return getLockSettings().getBoolean(secureSettingKey, defaultValue, userId);
+         } catch (RemoteException re) {
+@@ -1246,7 +1247,8 @@ public class LockPatternUtils {
+         }
+     }
+ 
+-    private void setBoolean(String secureSettingKey, boolean enabled, int userId) {
++    /** @hide */
++    protected void setBoolean(String secureSettingKey, boolean enabled, int userId) {
+         try {
+             getLockSettings().setBoolean(secureSettingKey, enabled, userId);
+         } catch (RemoteException re) {
+@@ -1255,7 +1257,8 @@ public class LockPatternUtils {
+         }
+     }
+ 
+-    private long getLong(String secureSettingKey, long defaultValue, int userHandle) {
++    /** @hide */
++    protected long getLong(String secureSettingKey, long defaultValue, int userHandle) {
+         try {
+             return getLockSettings().getLong(secureSettingKey, defaultValue, userHandle);
+         } catch (RemoteException re) {
+@@ -1264,7 +1267,8 @@ public class LockPatternUtils {
+     }
+ 
+     @UnsupportedAppUsage
+-    private void setLong(String secureSettingKey, long value, int userHandle) {
++    /** @hide */
++    protected void setLong(String secureSettingKey, long value, int userHandle) {
+         try {
+             getLockSettings().setLong(secureSettingKey, value, userHandle);
+         } catch (RemoteException re) {
+@@ -1274,7 +1278,8 @@ public class LockPatternUtils {
+     }
+ 
+     @UnsupportedAppUsage
+-    private String getString(String secureSettingKey, int userHandle) {
++    /** @hide */
++    protected String getString(String secureSettingKey, int userHandle) {
+         try {
+             return getLockSettings().getString(secureSettingKey, null, userHandle);
+         } catch (RemoteException re) {
+@@ -1283,7 +1288,8 @@ public class LockPatternUtils {
+     }
+ 
+     @UnsupportedAppUsage
+-    private void setString(String secureSettingKey, String value, int userHandle) {
++    /** @hide */
++    protected void setString(String secureSettingKey, String value, int userHandle) {
+         try {
+             getLockSettings().setString(secureSettingKey, value, userHandle);
+         } catch (RemoteException re) {
+diff --git a/data/etc/com.android.launcher3.xml b/data/etc/com.android.launcher3.xml
+index 9594194dd593..5388c76646ec 100644
+--- a/data/etc/com.android.launcher3.xml
++++ b/data/etc/com.android.launcher3.xml
+@@ -26,6 +26,7 @@
+         <permission name="android.permission.STATUS_BAR"/>
+         <permission name="android.permission.STOP_APP_SWITCHES"/>
+         <permission name="android.permission.ACCESS_SHORTCUTS"/>
++        <permission name="android.permission.ACCESS_CONTEXTUAL_SEARCH"/>
+         <permission name="android.permission.ACCESS_HIDDEN_PROFILES_FULL"/>
+         <permission name="android.permission.READ_REMOTE_TASKS"/>
+         <permission name="android.permission.REQUEST_TASK_HANDOFF"/>
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/recents/RecentTasksController.java b/libs/WindowManager/Shell/src/com/android/wm/shell/recents/RecentTasksController.java
+index 4fd75c6becdc..91816df452c4 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/recents/RecentTasksController.java
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/recents/RecentTasksController.java
+@@ -135,6 +135,15 @@ public class RecentTasksController implements TaskStackListenerCallback,
+      * Cached list of the visible tasks, sorted from top most to bottom most.
+      */
+     private final List<RunningTaskInfo> mVisibleTasks = new ArrayList<>();
++    private final Runnable mRefreshDeskRecents = this::notifyRecentTasksChanged;
++
++    // A Home transition can populate Launcher's cache before the desk finishes hiding.
++    // Invalidate that cache once the transition settles, without reporting hidden tasks visible.
++    private void refreshDeskRecents() {
++        if (!"gts8p".equals(android.os.Build.DEVICE)) return;
++        mMainExecutor.removeCallbacks(mRefreshDeskRecents);
++        mMainExecutor.executeDelayed(mRefreshDeskRecents, 350L);
++    }
+     private final Map<Integer, TaskInfo> mVisibleTasksMap = new HashMap<>();
+ 
+     // Temporary vars used in `generateList()`
+@@ -370,6 +379,13 @@ public class RecentTasksController implements TaskStackListenerCallback,
+ 
+     @Override
+     public void onVisibleTasksChanged(@NonNull List<? extends RunningTaskInfo> visibleTasks) {
++        if ("gts8p".equals(android.os.Build.DEVICE)
++                && mVisibleTasks.stream().anyMatch(t -> t.getWindowingMode()
++                        == android.app.WindowConfiguration.WINDOWING_MODE_FREEFORM)
++                && visibleTasks.stream().noneMatch(t -> t.getWindowingMode()
++                        == android.app.WindowConfiguration.WINDOWING_MODE_FREEFORM)) {
++            refreshDeskRecents();
++        }
+         mVisibleTasks.clear();
+         mVisibleTasks.addAll(visibleTasks);
+         mVisibleTasksMap.clear();
+@@ -524,8 +540,41 @@ public class RecentTasksController implements TaskStackListenerCallback,
+     @VisibleForTesting
+     ArrayList<GroupedTaskInfo> getRecentTasks(int maxNum, int flags, int userId) {
+         // Note: the returned task list is ordered from the most-recent to least-recent order
+-        return generateList(mActivityTaskManager.getRecentTasks(maxNum, flags, userId),
+-                "getRecentTasks");
++        final List<RecentTaskInfo> raw = mActivityTaskManager.getRecentTasks(maxNum, flags, userId);
++        final ArrayList<GroupedTaskInfo> groups = generateList(raw, "getRecentTasks");
++        // On returning Home the desk is no longer visible. Keep its most recent
++        // window's position in Overview instead of moving it behind every fullscreen app.
++        // Leave live groups, empty desks and the visibility callbacks alone.
++        if ("gts8p".equals(android.os.Build.DEVICE) && groups.size() > 1) {
++            final Map<Integer, Integer> rank = new HashMap<>();
++            for (int i = 0; i < raw.size(); i++) {
++                rank.put(raw.get(i).taskId, i);
++            }
++            for (int i = 1; i < groups.size(); i++) {
++                final GroupedTaskInfo desk = groups.get(i);
++                if (!desk.isBaseType(GroupedTaskInfo.TYPE_DESK)) continue;
++                final int index = overviewRank(desk, rank);
++                if (index == Integer.MAX_VALUE || index < 0) continue;
++                int dest = i;
++                while (dest > 0 && overviewRank(groups.get(dest - 1), rank) > index) {
++                    dest--;
++                }
++                if (dest < i) {
++                    groups.remove(i);
++                    groups.add(dest, desk);
++                }
++            }
++        }
++        return groups;
++    }
++
++    private int overviewRank(GroupedTaskInfo group, Map<Integer, Integer> rank) {
++        int result = Integer.MAX_VALUE;
++        for (TaskInfo task : group.getTaskInfoList()) {
++            if (task.isVisible || mVisibleTasksMap.containsKey(task.taskId)) return -1;
++            result = Math.min(result, rank.getOrDefault(task.taskId, Integer.MAX_VALUE));
++        }
++        return result;
+     }
+ 
+     /**
+@@ -1034,7 +1083,7 @@ public class RecentTasksController implements TaskStackListenerCallback,
+ 
+     @Override
+     public void onActiveDeskChanged(int displayId, int newActiveDeskId, int oldActiveDeskId) {
+-        // No-op for now, as only desk additions/removals affect the recent tasks list directly.
++        refreshDeskRecents();
+     }
+ 
+     @Override
+@@ -1044,7 +1093,7 @@ public class RecentTasksController implements TaskStackListenerCallback,
+ 
+     @Override
+     public void onTaskAppearingInDesk(int displayId, int deskId, int taskId) {
+-        // No-op for now.
++        refreshDeskRecents();
+     }
+ 
+     /**
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/DesktopModeWindowDecorViewModel.java b/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/DesktopModeWindowDecorViewModel.java
+index 3633fdebb0b0..11f583c4e8bb 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/DesktopModeWindowDecorViewModel.java
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/DesktopModeWindowDecorViewModel.java
+@@ -1344,7 +1344,7 @@ public class DesktopModeWindowDecorViewModel implements WindowDecorViewModel,
+      * TODO(b/448484440): Make the method private.
+      */
+     public void closeTask(RunningTaskInfo task) {
+-        closeTask(task, /* forceKeepDesktop= */ false);
++        closeTask(task, /* forceKeepDesktop= */ true);
+     }
+ 
+     private void closeTask(RunningTaskInfo task, Boolean forceKeepDesktop) {
+@@ -2203,7 +2203,7 @@ public class DesktopModeWindowDecorViewModel implements WindowDecorViewModel,
+         public void onClose(@NonNull RunningTaskInfo taskInfo) {
+             WdLog.logD(TAG, "Using DefaultWindowDecorationActions to close task=%d",
+                     taskInfo.taskId);
+-            mViewModel.closeTask(taskInfo, /* forceKeepDesktop= */ false);
++            mViewModel.closeTask(taskInfo, /* forceKeepDesktop= */ true);
+         }
+ 
+         @Override
+diff --git a/packages/SystemUI/compose/features/src/com/android/systemui/keyguard/ui/composable/elements/LockIconElementProvider.kt b/packages/SystemUI/compose/features/src/com/android/systemui/keyguard/ui/composable/elements/LockIconElementProvider.kt
+index 3069732da8a3..52a189a232ef 100644
+--- a/packages/SystemUI/compose/features/src/com/android/systemui/keyguard/ui/composable/elements/LockIconElementProvider.kt
++++ b/packages/SystemUI/compose/features/src/com/android/systemui/keyguard/ui/composable/elements/LockIconElementProvider.kt
+@@ -17,7 +17,10 @@
+ package com.android.systemui.keyguard.ui.composable.elements
+ 
+ import android.content.Context
++import android.graphics.Point
+ import android.util.DisplayMetrics
++import android.util.RotationUtils
++import android.view.Surface
+ import android.view.WindowManager
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.derivedStateOf
+@@ -27,6 +30,7 @@ import androidx.compose.runtime.remember
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.graphics.Color
+ import androidx.compose.ui.layout.layout
++import androidx.compose.ui.platform.LocalConfiguration
+ import androidx.compose.ui.platform.LocalContext
+ import androidx.compose.ui.platform.LocalDensity
+ import androidx.compose.ui.res.dimensionResource
+@@ -178,10 +182,11 @@ constructor(
+             with(LocalDensity.current) {
+                 dimensionResource(clocksR.dimen.lock_icon_margin_bottom).roundToPx()
+             }
++        val rotation = LocalConfiguration.current.windowConfiguration.rotation
+         val windowViewBounds = windowManager.currentWindowMetrics.bounds
+ 
+         val bounds: IntRect by
+-            remember(context, isUdfpsSupported, udfpsLocation, windowViewBounds) {
++            remember(context, isUdfpsSupported, udfpsLocation, windowViewBounds, rotation) {
+                 derivedStateOf {
+                     var widthPx = windowViewBounds.right.toFloat()
+                     if (featureFlags.isEnabled(Flags.LOCKSCREEN_ENABLE_LANDSCAPE)) {
+@@ -196,12 +201,22 @@ constructor(
+ 
+                     val finalUdfpsLocation = udfpsLocation
+                     if (isUdfpsSupported && finalUdfpsLocation != null) {
++                        // SensorLocation is scaled but still in natural display coordinates.
++                        // The lower region uses this icon's bottom edge to measure available space.
++                        val center = Point(
++                            finalUdfpsLocation.centerX.fastRoundToInt(),
++                            finalUdfpsLocation.centerY.fastRoundToInt(),
++                        )
++                        val swapped =
++                            rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270
++                        RotationUtils.rotatePoint(
++                            center,
++                            rotation,
++                            if (swapped) windowViewBounds.height() else windowViewBounds.width(),
++                            if (swapped) windowViewBounds.width() else windowViewBounds.height(),
++                        )
+                         IntRect(
+-                            center =
+-                                IntOffset(
+-                                    x = finalUdfpsLocation.centerX.fastRoundToInt(),
+-                                    y = finalUdfpsLocation.centerY.fastRoundToInt(),
+-                                ),
++                            center = IntOffset(center.x, center.y),
+                             radius = finalUdfpsLocation.radius.toInt(),
+                         )
+                     } else {
+diff --git a/packages/SystemUI/compose/features/src/com/android/systemui/qs/ui/composable/QuickSettingsContent.kt b/packages/SystemUI/compose/features/src/com/android/systemui/qs/ui/composable/QuickSettingsContent.kt
+index 0fc0146120c5..16b4bfc6f018 100644
+--- a/packages/SystemUI/compose/features/src/com/android/systemui/qs/ui/composable/QuickSettingsContent.kt
++++ b/packages/SystemUI/compose/features/src/com/android/systemui/qs/ui/composable/QuickSettingsContent.kt
+@@ -16,6 +16,7 @@
+ 
+ package com.android.systemui.qs.ui.composable
+ 
++import android.os.SystemProperties
+ import androidx.compose.foundation.layout.Arrangement.spacedBy
+ import androidx.compose.foundation.layout.Box
+ import androidx.compose.foundation.layout.Column
+@@ -138,6 +139,8 @@ private fun QuickSettingsPanelLayout(
+     media: @Composable () -> Unit,
+     mediaInRow: Boolean,
+     modifier: Modifier = Modifier,
++    brightnessBottom: Boolean =
++        SystemProperties.getBoolean("persist.sys.qs.brightness_bottom", false),
+ ) {
+     if (mediaInRow) {
+         Column(
+@@ -145,7 +148,7 @@ private fun QuickSettingsPanelLayout(
+             horizontalAlignment = Alignment.CenterHorizontally,
+             modifier = modifier,
+         ) {
+-            brightness()
++            if (!brightnessBottom) brightness()
+             Row(
+                 horizontalArrangement = spacedBy(QuickSettingsShade.Dimensions.HorizontalPadding),
+                 verticalAlignment = Alignment.CenterVertically,
+@@ -153,6 +156,7 @@ private fun QuickSettingsPanelLayout(
+                 Box(modifier = Modifier.weight(1f)) { tiles() }
+                 Box(modifier = Modifier.weight(1f)) { media() }
+             }
++            if (brightnessBottom) brightness()
+         }
+     } else {
+         Column(
+@@ -160,8 +164,9 @@ private fun QuickSettingsPanelLayout(
+             horizontalAlignment = Alignment.CenterHorizontally,
+             modifier = modifier,
+         ) {
+-            brightness()
++            if (!brightnessBottom) brightness()
+             tiles()
++            if (brightnessBottom) brightness()
+             media()
+         }
+     }
+diff --git a/packages/SystemUI/compose/features/src/com/android/systemui/qs/ui/composable/QuickSettingsShadeOverlay.kt b/packages/SystemUI/compose/features/src/com/android/systemui/qs/ui/composable/QuickSettingsShadeOverlay.kt
+index 7758a7063e98..796d1884dc03 100644
+--- a/packages/SystemUI/compose/features/src/com/android/systemui/qs/ui/composable/QuickSettingsShadeOverlay.kt
++++ b/packages/SystemUI/compose/features/src/com/android/systemui/qs/ui/composable/QuickSettingsShadeOverlay.kt
+@@ -16,6 +16,7 @@
+ 
+ package com.android.systemui.qs.ui.composable
+ 
++import android.os.SystemProperties
+ import androidx.compose.animation.AnimatedContent
+ import androidx.compose.animation.core.animateFloatAsState
+ import androidx.compose.animation.core.tween
+@@ -400,25 +401,32 @@ private fun ContentScope.QuickSettingsLayout(
+                 VerticalSeparator(QuickSettingsShade.Dimensions.VerticalPadding)
+             }
+ 
+-            if (qsContainerViewModel.isBrightnessSliderVisible) {
+-                Box(
+-                    Modifier.systemGestureExclusionInShade(
+-                        enabled = { layoutState.transitionState is TransitionState.Idle }
+-                    )
+-                ) {
+-                    BrightnessSliderContainer(
+-                        viewModel = qsContainerViewModel.brightnessSliderViewModel,
+-                        containerColors =
+-                            ContainerColors(
+-                                idleColor = Color.Transparent,
+-                                mirrorColor =
+-                                    OverlayShade.Colors.panelBackground(isTransparencyEnabled),
+-                            ),
+-                        modifier = Modifier.fillMaxWidth(),
+-                        dimensions = QuickSettingsShade.Dimensions.brightnessSliderDimensions,
+-                    )
++            val brightnessBottom =
++                SystemProperties.getBoolean("persist.sys.qs.brightness_bottom", false)
++            val brightnessBlock = @Composable {
++                if (qsContainerViewModel.isBrightnessSliderVisible) {
++                    Box(
++                        Modifier.systemGestureExclusionInShade(
++                            enabled = { layoutState.transitionState is TransitionState.Idle }
++                        )
++                    ) {
++                        BrightnessSliderContainer(
++                            viewModel = qsContainerViewModel.brightnessSliderViewModel,
++                            containerColors =
++                                ContainerColors(
++                                    idleColor = Color.Transparent,
++                                    mirrorColor =
++                                        OverlayShade.Colors.panelBackground(isTransparencyEnabled),
++                                ),
++                            modifier = Modifier.fillMaxWidth(),
++                            dimensions = QuickSettingsShade.Dimensions.brightnessSliderDimensions,
++                        )
++                    }
+                 }
+             }
++            if (!brightnessBottom) {
++                brightnessBlock()
++            }
+ 
+             if (volumeSliderViewModel != null) {
+                 val volumeSliderState by volumeSliderViewModel.slider.collectAsStateWithLifecycle()
+@@ -485,6 +493,11 @@ private fun ContentScope.QuickSettingsLayout(
+                 enableRevealEffect = TileRevealFlag.isEnabled,
+             )
+ 
++            if (brightnessBottom) {
++                VerticalSeparator(QuickSettingsShade.Dimensions.VerticalPadding)
++                brightnessBlock()
++            }
++
+             val buildNumberViewModel =
+                 rememberViewModel("QuickSettingsShadeOverlay.BuildNumber") {
+                     buildNumberViewModelFactory.create()
+diff --git a/packages/SystemUI/multivalentTests/src/com/android/systemui/keyguard/domain/interactor/KeyguardTouchHandlingInteractorTest.kt b/packages/SystemUI/multivalentTests/src/com/android/systemui/keyguard/domain/interactor/KeyguardTouchHandlingInteractorTest.kt
+index 4b84a316ea59..5ccd0211e775 100644
+--- a/packages/SystemUI/multivalentTests/src/com/android/systemui/keyguard/domain/interactor/KeyguardTouchHandlingInteractorTest.kt
++++ b/packages/SystemUI/multivalentTests/src/com/android/systemui/keyguard/domain/interactor/KeyguardTouchHandlingInteractorTest.kt
+@@ -17,6 +17,7 @@
+ 
+ package com.android.systemui.keyguard.domain.interactor
+ 
++import com.android.systemui.shared.settings.data.repository.systemSettingsRepository
+ import android.content.Intent
+ import android.graphics.Point
+ import android.os.PowerManager
+@@ -455,6 +456,7 @@ class KeyguardTouchHandlingInteractorTest : SysuiTestCase() {
+                 deviceEntryInteractor = kosmos.deviceEntryInteractor,
+                 powerInteractor = kosmos.powerInteractor,
+                 secureSettingsRepository = secureSettingsRepository,
++                systemSettingsRepository = kosmos.systemSettingsRepository,
+                 powerManager = powerManager,
+                 systemClock = kosmos.fakeSystemClock,
+                 pointerDeviceRepository = kosmos.pointerDeviceRepository,
+diff --git a/packages/SystemUI/src/com/android/systemui/biometrics/UdfpsController.java b/packages/SystemUI/src/com/android/systemui/biometrics/UdfpsController.java
+index 060be7abfd7e..9cab5df754a3 100644
+--- a/packages/SystemUI/src/com/android/systemui/biometrics/UdfpsController.java
++++ b/packages/SystemUI/src/com/android/systemui/biometrics/UdfpsController.java
+@@ -230,6 +230,9 @@ public class UdfpsController implements DozeReceiver, Dumpable {
+     private boolean mScreenOn;
+     private Runnable mAodInterruptRunnable;
+     private boolean mOnFingerDown;
++    // Ignore queued illumination callbacks after lift, overlay replacement or a new touch.
++    private int mIlluminationSequence;
++    private boolean mPointerPending;
+     private boolean mAttemptedToDismissKeyguard;
+     private final Set<Callback> mCallbacks = new HashSet<>();
+ 
+@@ -1110,17 +1113,55 @@ public class UdfpsController implements DozeReceiver, Dumpable {
+ 
+             mDeviceEntryFaceAuthInteractor.onUdfpsSensorTouched();
+         }
++        if (mOnFingerDown && mPointerPending) return;
+         mOnFingerDown = true;
+-        mFingerprintManager.onPointerDown(requestId, mSensorProps.sensorId, pointerId, x, y,
+-                minor, major, orientation, time, gestureStart, isAod);
+-        Trace.endAsyncSection("UdfpsController.e2e.onPointerDown", 0);
+-
+         final View view = mOverlay.getTouchOverlay();
+-        if (isOptical() && view instanceof UdfpsTouchOverlay udfpsView) {
+-            if (mIgnoreRefreshRate) {
++        final int seq = ++mIlluminationSequence;
++        mPointerPending = false;
++        final Runnable pointerDown = () -> {
++            mFingerprintManager.onPointerDown(requestId, mSensorProps.sensorId, pointerId, x, y,
++                    minor, major, orientation, time, gestureStart, isAod);
++            Trace.endAsyncSection("UdfpsController.e2e.onPointerDown", 0);
++        };
++        if ("gts8p".equals(android.os.Build.DEVICE) && !isAod && isOptical()
++                && !mIgnoreRefreshRate && view instanceof UdfpsTouchOverlay panel) {
++            // The Samsung HIDL adapter begins sampling as soon as it gets pointerDown.
++            // Let the illumination surface present before notifying it (two frames at 60 Hz).
++            mPointerPending = true;
++            panel.configureDisplay(() -> mFgExecutor.executeDelayed(() -> {
++                if (seq != mIlluminationSequence || !mPointerPending || !mOnFingerDown
++                        || mOverlay == null || !mOverlay.matchesRequestId(requestId)
++                        || mOverlay.getTouchOverlay() != view || !panel.isDisplayConfigured()) return;
++                mPointerPending = false;
++                pointerDown.run();
+                 dispatchOnUiReady(requestId);
+-            } else {
+-                udfpsView.configureDisplay(() -> dispatchOnUiReady(requestId));
++                // Normal completion or lift clears the display earlier. If the HAL stalls,
++                // don't leave a static high-brightness spot on the OLED.
++                mFgExecutor.executeDelayed(() -> {
++                    if (seq == mIlluminationSequence && mOnFingerDown && mOverlay != null
++                            && mOverlay.matchesRequestId(requestId)
++                            && mOverlay.getTouchOverlay() == view && panel.isDisplayConfigured()) {
++                        Log.w(TAG, "X806B optical illumination timed out");
++                        unconfigureDisplay(view);
++                    }
++                }, 900L);
++            }, 34L));
++            mFgExecutor.executeDelayed(() -> {
++                if (seq == mIlluminationSequence && mPointerPending && mOnFingerDown
++                        && mOverlay != null && mOverlay.getTouchOverlay() == view
++                        && mOverlay.matchesRequestId(requestId)) {
++                    Log.w(TAG, "Illumination callback timed out");
++                    onFingerUp(requestId, view);
++                }
++            }, 450L);
++        } else {
++            pointerDown.run();
++            if (isOptical() && view instanceof UdfpsTouchOverlay udfpsView) {
++                if (mIgnoreRefreshRate) {
++                    dispatchOnUiReady(requestId);
++                } else {
++                    udfpsView.configureDisplay(() -> dispatchOnUiReady(requestId));
++                }
+             }
+         }
+ 
+@@ -1161,9 +1202,16 @@ public class UdfpsController implements DozeReceiver, Dumpable {
+         mExecution.assertIsMainThread();
+         mActivePointerId = MotionEvent.INVALID_POINTER_ID;
+         mAcquiredReceived = false;
++        ++mIlluminationSequence;
++        final boolean pending = mPointerPending;
++        mPointerPending = false;
+         if (mOnFingerDown) {
+-            mFingerprintManager.onPointerUp(requestId, mSensorProps.sensorId, pointerId, x,
+-                    y, minor, major, orientation, time, gestureStart, isAod);
++            if (!pending) {
++                mFingerprintManager.onPointerUp(requestId, mSensorProps.sensorId, pointerId, x,
++                        y, minor, major, orientation, time, gestureStart, isAod);
++            } else {
++                Trace.endAsyncSection("UdfpsController.e2e.onPointerDown", 0);
++            }
+             if (isOptical()) {
+                 for (Callback cb : mCallbacks) {
+                     cb.onFingerUp();
+diff --git a/packages/SystemUI/src/com/android/systemui/biometrics/UdfpsControllerOverlay.kt b/packages/SystemUI/src/com/android/systemui/biometrics/UdfpsControllerOverlay.kt
+index 2af37dd8f6bf..008dd87458aa 100644
+--- a/packages/SystemUI/src/com/android/systemui/biometrics/UdfpsControllerOverlay.kt
++++ b/packages/SystemUI/src/com/android/systemui/biometrics/UdfpsControllerOverlay.kt
+@@ -315,15 +315,16 @@ constructor(
+ 
+     fun updateOverlayParams(updatedOverlayParams: UdfpsOverlayParams) {
+         overlayParams = updatedOverlayParams
+-        sensorBounds = updatedOverlayParams.sensorBounds
+-        overlayTouchView?.sensorRect = updatedOverlayParams.sensorBounds
++        sensorBounds = Rect(updatedOverlayParams.sensorBounds)
++        val lp = coreLayoutParams.updateDimensions(null)
++        overlayTouchView?.sensorRect = Rect(sensorBounds)
+         getTouchOverlay()?.let {
+             if (addViewRunnable == null) {
+                 // Only updateViewLayout if there's no pending view to add to WM.
+                 // If there is a pending view, that means the view hasn't been added yet so there's
+                 // no need to update any layouts. Instead the correct params will be used when the
+                 // view is eventually added.
+-                windowManager.updateViewLayout(it, coreLayoutParams.updateDimensions(null))
++                windowManager.updateViewLayout(it, lp)
+             }
+         }
+     }
+@@ -441,8 +442,9 @@ constructor(
+             return true
+         }
+ 
+-        // on the keyguard, make sure we don't rotate if we're going to sleep or not occluded
+-        return !(keyguardUpdateMonitor.isGoingToSleep || !keyguardStateController.isOccluded)
++        // On tablets where the lockscreen rotates, allow rotating UDFPS bounds
++        // unless the display is going to sleep.
++        return !keyguardUpdateMonitor.isGoingToSleep
+     }
+ }
+ 
+diff --git a/packages/SystemUI/src/com/android/systemui/biometrics/domain/interactor/UdfpsOverlayInteractor.kt b/packages/SystemUI/src/com/android/systemui/biometrics/domain/interactor/UdfpsOverlayInteractor.kt
+index 3d7170daa302..b69089781284 100644
+--- a/packages/SystemUI/src/com/android/systemui/biometrics/domain/interactor/UdfpsOverlayInteractor.kt
++++ b/packages/SystemUI/src/com/android/systemui/biometrics/domain/interactor/UdfpsOverlayInteractor.kt
+@@ -127,6 +127,10 @@ constructor(
+     val iconPadding: Flow<Int> =
+         udfpsOverlayParams
+             .map { params ->
++                iconSize = calculateIconSize()
++                if (iconSize <= 0 && "gts8p" == android.os.Build.DEVICE) {
++                    iconSize = (6000f / 95.32f).toInt()
++                }
+                 val sensorWidth = params.nativeSensorBounds.right - params.nativeSensorBounds.left
+                 val nativePadding = (sensorWidth - iconSize) / 2
+                 // padding can be negative when udfpsOverlayParams has not been initialized yet.
+diff --git a/packages/SystemUI/src/com/android/systemui/keyguard/domain/interactor/KeyguardTouchHandlingInteractor.kt b/packages/SystemUI/src/com/android/systemui/keyguard/domain/interactor/KeyguardTouchHandlingInteractor.kt
+index d2d5cc5e2c6b..2f48b4ce742d 100644
+--- a/packages/SystemUI/src/com/android/systemui/keyguard/domain/interactor/KeyguardTouchHandlingInteractor.kt
++++ b/packages/SystemUI/src/com/android/systemui/keyguard/domain/interactor/KeyguardTouchHandlingInteractor.kt
+@@ -46,6 +46,7 @@ import com.android.systemui.securelockdevice.domain.interactor.SecureLockDeviceI
+ import com.android.systemui.shade.PulsingGestureListener
+ import com.android.systemui.shade.ShadeDisplayAware
+ import com.android.systemui.shared.settings.data.repository.SecureSettingsRepository
++import com.android.systemui.shared.settings.data.repository.SystemSettingsRepository
+ import com.android.systemui.statusbar.phone.StatusBarKeyguardViewManager
+ import com.android.systemui.statusbar.policy.AccessibilityManagerWrapper
+ import com.android.systemui.util.time.SystemClock
+@@ -86,6 +87,7 @@ constructor(
+     private val deviceEntryInteractor: DeviceEntryInteractor,
+     private val powerInteractor: PowerInteractor,
+     private val secureSettingsRepository: SecureSettingsRepository,
++    private val systemSettingsRepository: SystemSettingsRepository,
+     private val powerManager: PowerManager,
+     private val systemClock: SystemClock,
+     private val pointerDeviceRepository: PointerDeviceRepository,
+@@ -266,7 +268,7 @@ constructor(
+     /** Notifies that the lockscreen has been double clicked. */
+     fun onDoubleClick() {
+         if (isDoubleTapHandlingEnabled.value) {
+-            Log.d(TAG, "going to sleep due to double tap")
++            Log.d(TAG, "going to sleep due to double tap on lockscreen")
+             powerManager.goToSleep(systemClock.uptimeMillis())
+         } else {
+             pulsingGestureListener.onDoubleTapEvent()
+@@ -274,6 +276,10 @@ constructor(
+     }
+ 
+     private fun isDoubleTapSettingEnabled(): Flow<Boolean> {
++        // Settings > Display > Tap to sleep controls both surfaces on the X806B.
++        if (android.os.Build.DEVICE == "gts8p") {
++            return systemSettingsRepository.boolSetting(Settings.System.DOUBLE_TAP_SLEEP_GESTURE)
++        }
+         return secureSettingsRepository.boolSetting(Settings.Secure.DOUBLE_TAP_TO_SLEEP)
+     }
+ 
+diff --git a/packages/SystemUI/src/com/android/systemui/keyguard/ui/view/layout/sections/DefaultDeviceEntrySection.kt b/packages/SystemUI/src/com/android/systemui/keyguard/ui/view/layout/sections/DefaultDeviceEntrySection.kt
+index ec03b45dd330..e82f3471f792 100644
+--- a/packages/SystemUI/src/com/android/systemui/keyguard/ui/view/layout/sections/DefaultDeviceEntrySection.kt
++++ b/packages/SystemUI/src/com/android/systemui/keyguard/ui/view/layout/sections/DefaultDeviceEntrySection.kt
+@@ -20,6 +20,8 @@ package com.android.systemui.keyguard.ui.view.layout.sections
+ import android.content.Context
+ import android.graphics.Point
+ import android.graphics.Rect
++import android.util.RotationUtils
++import android.view.Surface
+ import android.util.DisplayMetrics
+ import android.view.WindowManager
+ import androidx.annotation.VisibleForTesting
+@@ -141,8 +143,21 @@ constructor(
+                     str2 = "(${udfpsLocation.centerX}, ${udfpsLocation.centerY})"
+                     str3 = "${authController.udfpsLocation}"
+                 }
++                val rot = context.display?.rotation ?: Surface.ROTATION_0
++                val sensorRect =
++                    Rect(
++                        (udfpsLocation.centerX - udfpsLocation.radius).toInt(),
++                        (udfpsLocation.centerY - udfpsLocation.radius).toInt(),
++                        (udfpsLocation.centerX + udfpsLocation.radius).toInt(),
++                        (udfpsLocation.centerY + udfpsLocation.radius).toInt(),
++                    )
++                if (rot == Surface.ROTATION_90 || rot == Surface.ROTATION_270) {
++                    RotationUtils.rotateBounds(sensorRect, bounds.height(), bounds.width(), rot)
++                } else if (rot == Surface.ROTATION_180) {
++                    RotationUtils.rotateBounds(sensorRect, bounds.width(), bounds.height(), rot)
++                }
+                 centerIcon(
+-                    Point(udfpsLocation.centerX.toInt(), udfpsLocation.centerY.toInt()),
++                    Point(sensorRect.centerX(), sensorRect.centerY()),
+                     udfpsLocation.radius,
+                     constraintSet,
+                 )
+diff --git a/packages/SystemUI/src/com/android/systemui/navigationbar/gestural/NavigationHandle.java b/packages/SystemUI/src/com/android/systemui/navigationbar/gestural/NavigationHandle.java
+index 1b985d20cf78..c209de6648d4 100644
+--- a/packages/SystemUI/src/com/android/systemui/navigationbar/gestural/NavigationHandle.java
++++ b/packages/SystemUI/src/com/android/systemui/navigationbar/gestural/NavigationHandle.java
+@@ -24,6 +24,7 @@ import android.content.res.Resources;
+ import android.graphics.Canvas;
+ import android.graphics.Paint;
+ import android.graphics.drawable.Drawable;
++import android.os.SystemProperties;
+ import android.util.AttributeSet;
+ import android.util.FloatProperty;
+ import android.view.ContextThemeWrapper;
+@@ -102,6 +103,7 @@ public class NavigationHandle extends View implements ButtonInterface {
+     @Override
+     protected void onDraw(Canvas canvas) {
+         super.onDraw(canvas);
++        if (SystemProperties.getBoolean("persist.sys.nav_pill_hide", false)) return;
+ 
+         // Draw that bar
+         int navHeight = getHeight();
+diff --git a/packages/SystemUI/src/com/android/systemui/qs/composefragment/QSFragmentCompose.kt b/packages/SystemUI/src/com/android/systemui/qs/composefragment/QSFragmentCompose.kt
+index 16b1c4faf50d..5fa1778485cd 100644
+--- a/packages/SystemUI/src/com/android/systemui/qs/composefragment/QSFragmentCompose.kt
++++ b/packages/SystemUI/src/com/android/systemui/qs/composefragment/QSFragmentCompose.kt
+@@ -24,6 +24,7 @@ import android.graphics.Path
+ import android.graphics.PointF
+ import android.graphics.Rect
+ import android.os.Bundle
++import android.os.SystemProperties
+ import android.os.Trace
+ import android.view.LayoutInflater
+ import android.view.MotionEvent
+@@ -1448,13 +1449,15 @@ fun QuickSettingsLayout(
+     tiles: @Composable () -> Unit,
+     media: @Composable () -> Unit,
+     mediaInRow: Boolean,
++    brightnessBottom: Boolean =
++        SystemProperties.getBoolean("persist.sys.qs.brightness_bottom", false),
+ ) {
+     if (mediaInRow) {
+         Column(
+             verticalArrangement = spacedBy(QuickSettingsShade.Dimensions.VerticalPadding),
+             horizontalAlignment = Alignment.CenterHorizontally,
+         ) {
+-            brightness()
++            if (!brightnessBottom) brightness()
+             Row(
+                 horizontalArrangement = spacedBy(QuickSettingsShade.Dimensions.HorizontalPadding),
+                 verticalAlignment = Alignment.CenterVertically,
+@@ -1462,14 +1465,16 @@ fun QuickSettingsLayout(
+                 Box(modifier = Modifier.weight(1f)) { tiles() }
+                 Box(modifier = Modifier.weight(1f)) { media() }
+             }
++            if (brightnessBottom) brightness()
+         }
+     } else {
+         Column(
+             verticalArrangement = spacedBy(QuickSettingsShade.Dimensions.VerticalPadding),
+             horizontalAlignment = Alignment.CenterHorizontally,
+         ) {
+-            brightness()
++            if (!brightnessBottom) brightness()
+             tiles()
++            if (brightnessBottom) brightness()
+             media()
+         }
+     }
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/pipeline/shared/ui/composable/StatusBarRoot.kt b/packages/SystemUI/src/com/android/systemui/statusbar/pipeline/shared/ui/composable/StatusBarRoot.kt
+index 013eae5ed025..3baf246c5657 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/pipeline/shared/ui/composable/StatusBarRoot.kt
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/pipeline/shared/ui/composable/StatusBarRoot.kt
+@@ -731,6 +731,44 @@ private fun rememberViewWidthAsState(view: View): MutableIntState {
+     return viewWidth
+ }
+ 
++// The modern status bar forwards drags to the shade, but discards stationary taps.
++// Observe completed taps locally, without consuming events from chips or shade gestures.
++private class X806bStatusBarTaps(private val context: Context) {
++    private val radius = android.view.ViewConfiguration.get(context).scaledDoubleTapSlop
++    private var lastUp = -1L
++    private var lastPosition = Offset.Zero
++
++    fun reset() {
++        lastUp = -1L
++    }
++
++    fun tap(position: Offset, down: Long, up: Long) {
++        val gap = down - lastUp
++        val pair = lastUp >= 0L &&
++            gap >= android.view.ViewConfiguration.getDoubleTapMinTime() &&
++            gap <= android.view.ViewConfiguration.getDoubleTapTimeout() &&
++            (position - lastPosition).getDistance() <= radius
++        if (!pair) {
++            lastPosition = position
++            lastUp = up
++            return
++        }
++        reset()
++        if (android.provider.Settings.System.getIntForUser(
++                context.contentResolver,
++                android.provider.Settings.System.DOUBLE_TAP_SLEEP_GESTURE,
++                0,
++                android.os.UserHandle.USER_CURRENT,
++            ) == 0) return
++        val power = context.getSystemService(android.os.PowerManager::class.java) ?: return
++        if (!power.isInteractive ||
++            context.getSystemService(android.view.accessibility.AccessibilityManager::class.java)
++                ?.isTouchExplorationEnabled == true) return
++        android.util.Log.i("StatusBar", "X806B double tap sleep on status bar")
++        power.goToSleep(android.os.SystemClock.uptimeMillis())
++    }
++}
++
+ /**
+  * A pointer input modifier that intercepts events and forwards them to a provided view if there is
+  * a drag or swipe.
+@@ -751,9 +789,16 @@ fun Modifier.forwardDragAndSwipeToShadeRootView(
+     onDown: (downPosition: Offset, size: IntSize, isConsumed: Boolean) -> Unit,
+ ): Modifier =
+     pointerInput(view) {
++        val taps = if (android.os.Build.DEVICE == "gts8p" &&
++            view.context.displayId == android.view.Display.DEFAULT_DISPLAY) {
++            X806bStatusBarTaps(view.context)
++        } else null
+         awaitEachGesture {
+             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Main)
+             val isConsumed = down.isConsumed
++            var tapCandidate = taps != null &&
++                down.type == androidx.compose.ui.input.pointer.PointerType.Touch &&
++                currentEvent.changes.size == 1
+ 
+             val cachedEvents = mutableListOf<MotionEvent>()
+             var isIntercepting = false
+@@ -768,6 +813,20 @@ fun Modifier.forwardDragAndSwipeToShadeRootView(
+                     val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                     val mainChange = event.changes.first()
+ 
++                    if (taps != null) {
++                        tapCandidate = tapCandidate && event.changes.size == 1 &&
++                            mainChange.id == down.id &&
++                            (mainChange.position - down.position).getDistance() <= touchSlop &&
++                            mainChange.uptimeMillis - down.uptimeMillis <
++                                viewConfiguration.longPressTimeoutMillis
++                        if (!tapCandidate || event.motionEvent?.actionMasked == MotionEvent.ACTION_CANCEL) {
++                            taps.reset()
++                        } else if (!mainChange.pressed &&
++                            event.motionEvent?.actionMasked == MotionEvent.ACTION_UP) {
++                            taps.tap(down.position, down.uptimeMillis, mainChange.uptimeMillis)
++                        }
++                    }
++
+                     if (isIntercepting) {
+                         // If we are already intercepting, dispatch and consume.
+                         dispatchAndConsume(event, view)
+diff --git a/packages/SystemUI/tests/utils/src/com/android/systemui/keyguard/domain/interactor/KeyguardLongPressInteractorKosmos.kt b/packages/SystemUI/tests/utils/src/com/android/systemui/keyguard/domain/interactor/KeyguardLongPressInteractorKosmos.kt
+index 04572bfb01fd..3d94842d1041 100644
+--- a/packages/SystemUI/tests/utils/src/com/android/systemui/keyguard/domain/interactor/KeyguardLongPressInteractorKosmos.kt
++++ b/packages/SystemUI/tests/utils/src/com/android/systemui/keyguard/domain/interactor/KeyguardLongPressInteractorKosmos.kt
+@@ -16,6 +16,7 @@
+ 
+ package com.android.systemui.keyguard.domain.interactor
+ 
++import com.android.systemui.shared.settings.data.repository.systemSettingsRepository
+ import android.content.applicationContext
+ import android.os.powerManager
+ import android.view.accessibility.accessibilityManagerWrapper
+@@ -51,6 +52,7 @@ val Kosmos.keyguardTouchHandlingInteractor by
+             powerInteractor = powerInteractor,
+             deviceEntryInteractor = deviceEntryInteractor,
+             secureSettingsRepository = userAwareSecureSettingsRepository,
++            systemSettingsRepository = systemSettingsRepository,
+             powerManager = powerManager,
+             systemClock = fakeSystemClock,
+             pointerDeviceRepository = pointerDeviceRepository,
+diff --git a/services/Android.bp b/services/Android.bp
+index 1cf0712a5454..ae12d04a8408 100644
+--- a/services/Android.bp
++++ b/services/Android.bp
+@@ -390,6 +390,7 @@ java_library {
+     visibility: [
+         ":__subpackages__",
+         "//frameworks/opt:__subpackages__",
++        "//lineage-sdk",
+         "//vendor:__subpackages__",
+     ],
+ 
+diff --git a/services/core/java/com/android/server/Smart5gService.java b/services/core/java/com/android/server/Smart5gService.java
+index c36fc9615ec8..97ba27cdb9f5 100644
+--- a/services/core/java/com/android/server/Smart5gService.java
++++ b/services/core/java/com/android/server/Smart5gService.java
+@@ -208,8 +208,8 @@ public class Smart5gService extends SystemService {
+     }
+ 
+     private boolean isEnabled(int subId) {
+-        return Settings.System.getIntForUser(mContext.getContentResolver(), SMART_5G + subId, 0,
+-                UserHandle.USER_CURRENT) == 1;
++        // Disabled on gts8p: Samsung RIL fails ConvertRadioAccessFamilyToNetworkType when NR/LTE_CA is stripped
++        return false;
+     }
+ 
+     private boolean isMobileDataEnabled(int subId) {
+diff --git a/services/core/java/com/android/server/biometrics/sensors/fingerprint/UdfpsHelper.java b/services/core/java/com/android/server/biometrics/sensors/fingerprint/UdfpsHelper.java
+index 29661d46f328..c48d88bc5240 100644
+--- a/services/core/java/com/android/server/biometrics/sensors/fingerprint/UdfpsHelper.java
++++ b/services/core/java/com/android/server/biometrics/sensors/fingerprint/UdfpsHelper.java
+@@ -18,6 +18,7 @@ package com.android.server.biometrics.sensors.fingerprint;
+ 
+ import android.annotation.NonNull;
+ import android.content.Context;
++import android.hardware.biometrics.BiometricFingerprintConstants;
+ import android.hardware.biometrics.fingerprint.V2_1.IBiometricsFingerprint;
+ import android.hardware.fingerprint.FingerprintManager;
+ import android.os.RemoteException;
+@@ -30,12 +31,59 @@ public class UdfpsHelper {
+ 
+     private static final String TAG = "UdfpsHelper";
+ 
++    // The overlay AIDL drops vendorCode. Samsung uses 10002 to START optical
++    // capture. A generic ACQUIRED_VENDOR turns illumination off before exposure.
++    // Map only the display notification. Never modify biometric results or help.
++    @BiometricFingerprintConstants.FingerprintAcquired
++    public static int overlayAcquiredInfo(
++            @BiometricFingerprintConstants.FingerprintAcquired int acquired, int vendorCode) {
++        if (acquired == BiometricFingerprintConstants.FINGERPRINT_ACQUIRED_VENDOR
++                && (vendorCode == 10001 || vendorCode == 10002) && "gts8p".equals(android.os.Build.DEVICE)
++                && "SM-X806B".equals(android.os.SystemProperties.get("ro.product.vendor.model"))) {
++            Slog.d(TAG, "X806B optical capture started; keeping illumination");
++            return BiometricFingerprintConstants.FINGERPRINT_ACQUIRED_START;
++        }
++        return acquired;
++    }
++
++    // SM-X806B exposes Samsung's extension on the same HIDL 2.1 service.
++    // Only forward touch state. Enrollment and matching remain inside the HAL.
++    private static boolean sendSamsungTouch(IBiometricsFingerprint daemon, boolean down) {
++        if (!"gts8p".equals(android.os.Build.DEVICE)
++                || !"SM-X806B".equals(android.os.SystemProperties.get("ro.product.vendor.model"))
++                || daemon == null) return false;
++        final String descriptor =
++                "vendor.samsung.hardware.biometrics.fingerprint@3.0::ISehBiometricsFingerprint";
++        android.os.HwParcel request = new android.os.HwParcel();
++        android.os.HwParcel reply = new android.os.HwParcel();
++        try {
++            if (!daemon.interfaceChain().contains(descriptor)) return false;
++            request.writeInterfaceToken(descriptor);
++            request.writeInt32(22); // Samsung touch notification
++            request.writeInt32(down ? 2 : 1);
++            request.writeInt8Vector(new java.util.ArrayList<Byte>());
++            daemon.asBinder().transact(11 /* sehRequest */, request, reply, 0);
++            reply.verifySuccess();
++            int status = reply.readInt32();
++            reply.readInt8Vector();
++            if (status != 0) Slog.w(TAG, "Samsung UDFPS touch status=" + status);
++            return status == 0;
++        } catch (RemoteException | RuntimeException e) {
++            Slog.w(TAG, "Samsung UDFPS touch failed", e);
++            return false;
++        } finally {
++            request.releaseTemporaryStorage();
++            reply.release();
++        }
++    }
++
+     public static void onFingerDown(IBiometricsFingerprint daemon, int x, int y, float minor,
+             float major) {
+         android.hardware.biometrics.fingerprint.V2_3.IBiometricsFingerprint extension =
+                 android.hardware.biometrics.fingerprint.V2_3.IBiometricsFingerprint.castFrom(
+                         daemon);
+         if (extension == null) {
++            if (sendSamsungTouch(daemon, true)) return;
+             Slog.v(TAG, "onFingerDown | failed to cast the HIDL to V2_3");
+             return;
+         }
+@@ -52,6 +100,7 @@ public class UdfpsHelper {
+                 android.hardware.biometrics.fingerprint.V2_3.IBiometricsFingerprint.castFrom(
+                         daemon);
+         if (extension == null) {
++            if (sendSamsungTouch(daemon, false)) return;
+             Slog.v(TAG, "onFingerUp | failed to cast the HIDL to V2_3");
+             return;
+         }
+diff --git a/services/core/java/com/android/server/biometrics/sensors/fingerprint/aidl/FingerprintAuthenticationClient.java b/services/core/java/com/android/server/biometrics/sensors/fingerprint/aidl/FingerprintAuthenticationClient.java
+index cd864eb43e84..2df98b144c4d 100644
+--- a/services/core/java/com/android/server/biometrics/sensors/fingerprint/aidl/FingerprintAuthenticationClient.java
++++ b/services/core/java/com/android/server/biometrics/sensors/fingerprint/aidl/FingerprintAuthenticationClient.java
+@@ -66,6 +66,7 @@ import com.android.server.biometrics.sensors.PerformanceTracker;
+ import com.android.server.biometrics.sensors.SensorOverlays;
+ import com.android.server.biometrics.sensors.fingerprint.PowerPressHandler;
+ import com.android.server.biometrics.sensors.fingerprint.Udfps;
++import com.android.server.biometrics.sensors.fingerprint.UdfpsHelper;
+ 
+ import java.util.ArrayList;
+ import java.util.function.Supplier;
+@@ -248,7 +249,8 @@ public class FingerprintAuthenticationClient
+         }
+         // For UDFPS, notify SysUI with acquiredInfo, so that the illumination can be turned off
+         // for most ACQUIRED messages. See BiometricFingerprintConstants#FingerprintAcquired
+-        mSensorOverlays.ifUdfps(controller -> controller.onAcquired(getSensorId(), acquiredInfo));
++        mSensorOverlays.ifUdfps(controller -> controller.onAcquired(getSensorId(),
++                UdfpsHelper.overlayAcquiredInfo(acquiredInfo, vendorCode)));
+         super.onAcquired(acquiredInfo, vendorCode);
+         PerformanceTracker pt = PerformanceTracker.getInstanceForSensorId(getSensorId());
+         pt.incrementAcquireForUser(getTargetUserId(), isCryptoOperation());
+diff --git a/services/core/java/com/android/server/biometrics/sensors/fingerprint/aidl/FingerprintEnrollClient.java b/services/core/java/com/android/server/biometrics/sensors/fingerprint/aidl/FingerprintEnrollClient.java
+index 776435d5abc8..882c38e802e3 100644
+--- a/services/core/java/com/android/server/biometrics/sensors/fingerprint/aidl/FingerprintEnrollClient.java
++++ b/services/core/java/com/android/server/biometrics/sensors/fingerprint/aidl/FingerprintEnrollClient.java
+@@ -189,8 +189,8 @@ public class FingerprintEnrollClient extends EnrollClient<AidlSession> implement
+             if (acquiredGood && mShouldVibrate) {
+                 vibrateSuccess();
+             }
+-            mSensorOverlays.ifUdfps(
+-                    controller -> controller.onAcquired(getSensorId(), acquiredInfo));
++            mSensorOverlays.ifUdfps(controller -> controller.onAcquired(getSensorId(),
++                    UdfpsHelper.overlayAcquiredInfo(acquiredInfo, vendorCode)));
+         }
+ 
+         mSensorOverlays.ifUdfps(controller -> {
+diff --git a/services/core/java/com/android/server/display/mode/DisplayModeDirector.java b/services/core/java/com/android/server/display/mode/DisplayModeDirector.java
+index 32def078fe8a..394edf85bb54 100644
+--- a/services/core/java/com/android/server/display/mode/DisplayModeDirector.java
++++ b/services/core/java/com/android/server/display/mode/DisplayModeDirector.java
+@@ -2922,8 +2922,21 @@ public class DisplayModeDirector {
+         private void updateVoteLocked(int displayId, boolean enabled, int votePriority) {
+             final Vote vote;
+             if (enabled) {
+-                float maxRefreshRate = DisplayModeDirector.this.getMaxRefreshRateLocked(displayId);
+-                vote = Vote.forPhysicalRefreshRates(maxRefreshRate, maxRefreshRate);
++                float refreshRate = DisplayModeDirector.this.getMaxRefreshRateLocked(displayId);
++                if (displayId == Display.DEFAULT_DISPLAY && "gts8p".equals(android.os.Build.DEVICE)
++                        && "SM-X806B".equals(SystemProperties.get("ro.product.vendor.model"))) {
++                    final Display.Mode[] modes = mSupportedModesByDisplay.get(displayId);
++                    if (modes != null) {
++                        for (Display.Mode mode : modes) {
++                            if (Math.abs(mode.getRefreshRate() - 60f) < 0.1f) {
++                                refreshRate = mode.getRefreshRate();
++                                Slog.d(TAG, "X806B optical fingerprint refresh rate: " + refreshRate);
++                                break;
++                            }
++                        }
++                    }
++                }
++                vote = Vote.forPhysicalRefreshRates(refreshRate, refreshRate);
+             } else {
+                 vote = null;
+             }
+diff --git a/services/core/java/com/android/server/power/hint/HintManagerService.java b/services/core/java/com/android/server/power/hint/HintManagerService.java
+index 5d9e51289a1d..203b6ba2c07f 100644
+--- a/services/core/java/com/android/server/power/hint/HintManagerService.java
++++ b/services/core/java/com/android/server/power/hint/HintManagerService.java
+@@ -198,7 +198,7 @@ public final class HintManagerService extends SystemService {
+     private final IPower mPowerHal;
+     private int mPowerHalVersion;
+     private final int mVendorApiLevel;
+-    private SupportInfo mSupportInfo = null;
++    private final SupportInfo mSupportInfo;
+     private final PackageManager mPackageManager;
+ 
+     private boolean mUsesFmq;
+@@ -324,13 +324,7 @@ public final class HintManagerService extends SystemService {
+         mPowerHalVersion = 0;
+         mVendorApiLevel = Integer.parseInt(SystemProperties.get(PROPERTY_VENDOR_API_LEVEL, ""));
+         mUsesFmq = false;
+-        if (mPowerHal != null) {
+-            try {
+-                mSupportInfo = getSupportInfo();
+-            } catch (RemoteException e) {
+-                throw new IllegalStateException("Could not contact PowerHAL!", e);
+-            }
+-        }
++        mSupportInfo = getSupportInfo();
+         if (mSupportInfo.headroom.isCpuSupported) {
+             mCpuHeadroomCache = new HeadroomCache<>(2, mSupportInfo.headroom.cpuMinIntervalMillis);
+             mUidToLastUserModeJiffies = new ArrayMap<>();
+@@ -361,14 +355,29 @@ public final class HintManagerService extends SystemService {
+         }
+     }
+ 
+-    SupportInfo getSupportInfo() throws RemoteException {
+-        try {
+-            mPowerHalVersion = mPowerHal.getInterfaceVersion();
+-            if (mPowerHalVersion >= 6) {
+-                return mPowerHal.getSupportInfo();
++    SupportInfo getSupportInfo() {
++        if (mPowerHal != null) {
++            try {
++                mPowerHalVersion = mPowerHal.getInterfaceVersion();
++                if (mPowerHalVersion >= 6) {
++                    SupportInfo supportInfo = mPowerHal.getSupportInfo();
++                    if (supportInfo != null) {
++                        if (supportInfo.headroom == null) {
++                            supportInfo.headroom = new SupportInfo.HeadroomSupportInfo();
++                        }
++                        if (supportInfo.compositionData == null) {
++                            supportInfo.compositionData =
++                                    new SupportInfo.CompositionDataSupportInfo();
++                        }
++                        return supportInfo;
++                    }
++                    Slog.w(TAG, "Power HAL returned no support info");
++                }
++            } catch (RemoteException e) {
++                Slog.w(TAG, "Could not query Power HAL support info", e);
+             }
+-        } catch (RemoteException e) {
+-            throw new IllegalStateException("Could not contact PowerHAL!", e);
++        } else {
++            Slog.w(TAG, "Power HAL unavailable; using legacy hint capabilities");
+         }
+ 
+         SupportInfo supportInfo = new SupportInfo();
+diff --git a/services/devicepolicy/java/com/android/server/devicepolicy/DevicePolicyManagerService.java b/services/devicepolicy/java/com/android/server/devicepolicy/DevicePolicyManagerService.java
+index f28345794d66..ad5379221376 100644
+--- a/services/devicepolicy/java/com/android/server/devicepolicy/DevicePolicyManagerService.java
++++ b/services/devicepolicy/java/com/android/server/devicepolicy/DevicePolicyManagerService.java
+@@ -9146,6 +9146,31 @@ public class DevicePolicyManagerService extends IDevicePolicyManager.Stub
+      * or the aggregate of all active admins if who is null.
+      * This API is cached: invalidate with invalidateBinderCaches().
+      */
++    /**
++     * @hide
++     */
++    @Override
++    public boolean requireSecureKeyguard(int userHandle) {
++        if (!mHasFeature) {
++            return false;
++        }
++
++        int passwordQuality = getPasswordQuality(null, userHandle, false);
++        if (passwordQuality > DevicePolicyManager.PASSWORD_QUALITY_UNSPECIFIED) {
++            return true;
++        }
++
++        int encryptionStatus = getStorageEncryptionStatus(null, userHandle);
++        if (encryptionStatus == DevicePolicyManager.ENCRYPTION_STATUS_ACTIVE
++                || encryptionStatus == DevicePolicyManager.ENCRYPTION_STATUS_ACTIVATING) {
++            return true;
++        }
++
++        final int keyguardDisabledFeatures = getKeyguardDisabledFeatures(null, userHandle, false);
++        return (keyguardDisabledFeatures & DevicePolicyManager.KEYGUARD_DISABLE_TRUST_AGENTS) != 0;
++    }
++
++
+     @Override
+     public int getKeyguardDisabledFeatures(ComponentName who, int userHandle, boolean parent) {
+         if (!mHasFeature) {

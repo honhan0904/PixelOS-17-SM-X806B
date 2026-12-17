@@ -1,0 +1,53 @@
+diff --git a/quickstep/AndroidManifest.xml b/quickstep/AndroidManifest.xml
+index 789e0a5263..5c7ec4bbec 100644
+--- a/quickstep/AndroidManifest.xml
++++ b/quickstep/AndroidManifest.xml
+@@ -40,6 +40,7 @@
+     <uses-permission android:name="android.permission.MONITOR_INPUT"/>
+     <uses-permission android:name="android.permission.ALLOW_SLIPPERY_TOUCHES"/>
+     <uses-permission android:name="android.permission.ACCESS_SHORTCUTS"/>
++    <uses-permission android:name="android.permission.ACCESS_CONTEXTUAL_SEARCH"/>
+     <uses-permission android:name="android.permission.READ_REMOTE_TASKS"/>
+     <uses-permission android:name="android.permission.REQUEST_TASK_HANDOFF"/>
+ 
+diff --git a/quickstep/src/com/android/launcher3/taskbar/StashedHandleView.java b/quickstep/src/com/android/launcher3/taskbar/StashedHandleView.java
+index caf3320ea6..6bfb7fe6e4 100644
+--- a/quickstep/src/com/android/launcher3/taskbar/StashedHandleView.java
++++ b/quickstep/src/com/android/launcher3/taskbar/StashedHandleView.java
+@@ -23,7 +23,9 @@ import android.animation.ObjectAnimator;
+ import android.animation.PropertyValuesHolder;
+ import android.annotation.Nullable;
+ import android.content.Context;
++import android.graphics.Color;
+ import android.graphics.Rect;
++import android.os.SystemProperties;
+ import android.util.AttributeSet;
+ import android.view.View;
+ 
+@@ -99,7 +101,9 @@ public class StashedHandleView extends View {
+         if (mIsRegionDark != null && mIsRegionDark == isRegionDark) {
+             return;
+         }
+-        int newColor = isRegionDark ? mStashedHandleLightColor : mStashedHandleDarkColor;
++        int newColor = SystemProperties.getBoolean("persist.sys.nav_pill_hide", false)
++                ? Color.TRANSPARENT
++                : (isRegionDark ? mStashedHandleLightColor : mStashedHandleDarkColor);
+         mIsRegionDark = isRegionDark;
+         if (mColorChangeAnim != null) {
+             mColorChangeAnim.cancel();
+diff --git a/quickstep/src/com/android/launcher3/taskbar/TaskbarInsetsController.kt b/quickstep/src/com/android/launcher3/taskbar/TaskbarInsetsController.kt
+index cfec0dbf98..d8ce098c7b 100644
+--- a/quickstep/src/com/android/launcher3/taskbar/TaskbarInsetsController.kt
++++ b/quickstep/src/com/android/launcher3/taskbar/TaskbarInsetsController.kt
+@@ -251,7 +251,10 @@ class TaskbarInsetsController(val context: TaskbarActivityContext) : LoggableTas
+         val tappableHeight = controllers.taskbarStashController.tappableHeightToReportToApps
+         val res = context.resources
+         if (provider.type == navigationBars()) {
+-            provider.insetsSize = getInsetsForGravityWithCutout(contentHeight, gravity, endRotation)
++            val hidePill = context.isGestureNav &&
++                android.os.SystemProperties.getBoolean("persist.sys.nav_pill_hide", false)
++            val navBarHeight = if (hidePill) 0 else contentHeight
++            provider.insetsSize = getInsetsForGravityWithCutout(navBarHeight, gravity, endRotation)
+         } else if (provider.type == mandatorySystemGestures()) {
+             if (context.isThreeButtonNav) {
+                 provider.insetsSize =
