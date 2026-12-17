@@ -69,10 +69,20 @@ repo sync -c -j$(nproc) --force-sync --no-clone-bundle --no-tags
 ```
 
 ### 2. Clone Device, Kernel, Vendor & Generic IMS
-- Device tree: `device/samsung/gts8p`
-- Vendor blobs: `vendor/samsung/gts8p` (with stock `SM-X806B` `pdpcnt-conf.xml`, `mtu-conf.xml`, `data/netmgr_config.xml`, `data/dsi_config.xml` in `proprietary/vendor/etc/`)
-- Kernel: `kernel/samsung/sm8450` & `kernel/samsung/sm8450-modules`
-- Generic IMS:
+- **Device tree (`device/samsung/gts8p`)**:
+  ```bash
+  git clone https://github.com/gts8wifi-lineageos-dev/android_device_samsung_gts8wifi.git device/samsung/gts8p
+  ```
+- **Kernel (`kernel/samsung/sm8450`)**:
+  ```bash
+  git clone https://github.com/honhan0904/Samsung_Kernel_sm8450_common_gts8x kernel/samsung/sm8450
+  ```
+- **Kernel modules (`kernel/samsung/sm8450-modules`)**:
+  ```bash
+  git clone https://github.com/gts8wifi-lineageos-dev/android_kernel_samsung_sm8450-modules kernel/samsung/sm8450-modules
+  ```
+- **Vendor blobs (`vendor/samsung/gts8p`)**: Extract from stock `SM-X806B` firmware (with stock `pdpcnt-conf.xml`, `mtu-conf.xml`, `data/netmgr_config.xml`, `data/dsi_config.xml` in `proprietary/vendor/etc/`)
+- **Generic IMS (`hardware/lineage/generic-ims`)**:
   ```bash
   git clone https://github.com/LineageOS/android_hardware_lineage_generic-ims hardware/lineage/generic-ims
   ```
